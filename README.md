@@ -1,36 +1,589 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Inventory Admin
 
-## Getting Started
+An admin frontend for my [Inventory Management API](https://github.com/gonfuentes112/inventory-management), built with **Next.js, React, TypeScript, and Tailwind CSS**.
 
-First, run the development server:
+[Inventory Management API](https://github.com/gonfuentes112/inventory-management)用の管理画面フロントエンドです。**Next.js、React、TypeScript、Tailwind CSS**で開発しています。
+
+> 🚧 **Work in progress.** The login flow and the product list (search, filters, sorting, pagination) work. Product creation is in progress, and testing, CI/CD, and deployment are still planned. See [Project Status](#project-status) for what is done and what is not.
+>
+> 🚧 **開発中です。** ログイン機能と商品一覧（検索、フィルタ、ソート、ページネーション）は動作しています。商品作成は実装中で、テスト、CI/CD、デプロイは今後の予定です。詳細は[プロジェクトの現在の状態](#プロジェクトの現在の状態)をご覧ください。
+
+**Languages:** [English](#english) | [日本語](#日本語)
+
+---
+
+<a name="english"></a>
+
+# 🇬🇧 English
+
+## Overview
+
+**Inventory Admin** is the web frontend for my FastAPI inventory API. I built the backend first (JWT authentication, PostgreSQL, Redis, Docker, AWS), and this project is the second half: a real browser client for it.
+
+I am a Python backend developer, so this project is also how I am learning the frontend side properly. The focus is on the parts that matter in a real application rather than on screens alone:
+
+* Keeping the JWT out of JavaScript (httpOnly cookie, server-side proxy)
+* Protected routes and graceful handling of an expired session
+* Loading, error, and empty states
+* The URL as the single source of truth for list state (filters, sorting, page)
+* Validating untrusted input, even when it comes from the address bar
+* Strict TypeScript
+
+The backend is live at **http://3.27.38.78:8000/docs**. It is served over plain HTTP on a single free-tier EC2 instance, so it may occasionally be offline, and **you should never enter a real password**: register a throwaway account to try it.
+
+<!-- Add screenshots here once they exist:
+![Product list](docs/images/product-list.png)
+-->
+
+---
+
+## Current Features
+
+### Authentication
+
+* Login form with clear messages for wrong credentials, rate limiting (`429`, with the retry delay), and other failures
+* The JWT is stored in an **httpOnly cookie**, so page JavaScript can never read it
+* A route guard redirects visitors without a session to `/login`, and logged-in users away from it
+* If the token expires, the next API call returns the user to the login page with an explanatory notice
+* Logout clears the cookie on the server
+
+### Product List
+
+* Paginated table with the total count, Previous/Next buttons, and "Page X of Y"
+* **Search** by name, **category filter**, **minimum and maximum price**, and **sorting** by id, name, price, or quantity
+* All of the above live in the URL, for example `/?search=lap&category_id=2&sort_by=price&sort_order=desc&page=2`, so a view can be bookmarked, shared, and refreshed, and the browser Back button works
+* Typing is debounced, so a search does not send a request per keystroke
+* "Low stock" badge and highlighted quantity below a threshold
+* Separate empty states: no products at all, no products matching the filters (with a "Clear filters" button), and a page number that does not exist
+* Prices are handled as strings, never floating-point numbers
+* Dark theme using design tokens
+
+### Backend Additions
+
+Building this frontend led to one change in the API repository: a `search` parameter on `GET /products` (case-insensitive match on the product name).
+
+---
+
+## Technical Highlights
+
+### 1. A Server-Side Proxy Keeps the Token Out of the Browser
+
+```text
+Browser ──► Next.js  /api/*  ──► FastAPI
+              │
+              ├─ reads the httpOnly cookie
+              └─ adds  Authorization: Bearer <JWT>
+```
+
+The browser only ever talks to routes on the Next.js server. A route handler reads the token from the cookie and forwards the request to the API with the `Authorization` header.
+
+This solves three problems at once:
+
+* **XSS**: a script injected into the page cannot read an httpOnly cookie, so it cannot steal the token (it could still make requests as the user while the page is open, which is a smaller risk than stealing a reusable token)
+* **Mixed content**: the page can be served over HTTPS later without the browser blocking calls to an HTTP API
+* **CORS**: the browser makes same-origin requests, so no cross-origin configuration is needed
+
+The cookie is `httpOnly`, `secure` in production, `sameSite=lax`, and lives for 30 minutes, matching the token.
+
+Upstream failures are mapped to meaningful responses: `502` if the API is unreachable, `500` for a misconfigured server, and the API's own `401`, `404`, `422`, and `429` responses are passed through unchanged (including `Retry-After`).
+
+---
+
+### 2. Route Guard: Optimistic, Not Authoritative
+
+```text
+Request ──► route guard (proxy.ts)
+                 │
+          cookie present?
+            ┌────┴────┐
+           No         Yes
+            │          │
+            ▼          ▼
+     redirect to    continue
+       /login
+```
+
+The guard only checks that a cookie **exists**, which is fast and avoids a flash of protected pages. It does not verify the token. The API is the real authority: an expired or forged token is rejected with `401`, and the frontend then sends the user back to login. Security never depends on the frontend check.
+
+---
+
+### 3. The URL Is the Source of Truth
+
+```text
+URL ──► parseProductQuery ──► typed query ──► API request ──► table
+ ▲                                  │
+ └────── controls update the URL ◄──┴── fed back into the controls
+```
+
+The filter controls and the table never talk to each other. The controls write to the URL, and the table reads from it.
+
+* **One parser for untrusted input.** Anyone can type `?sort_by=banana&page=-5&min_price=abc` into the address bar. `parseProductQuery` turns raw strings into a typed object where every field is valid or falls back to a default, so junk becomes the default view instead of an error page.
+* **One writer.** A single helper updates the URL, and it removes the page number whenever a filter changes, so a user on page 5 never lands on a page that no longer exists.
+* **`push` vs `replace`.** Choosing a category adds a history entry, so Back undoes it. Typing replaces the current entry, so Back does not step through every keystroke.
+
+---
+
+### 4. Race Conditions and Stale Responses
+
+Changing filters quickly starts several requests, and they can finish out of order. Each fetch effect has a cleanup that marks its request as obsolete, so a slow, old response can never overwrite a newer one.
+
+---
+
+### 5. Money Is a String
+
+The API serializes `Decimal` prices as strings. The frontend keeps them as strings, because converting to a JavaScript `number` would reintroduce floating-point rounding errors for money.
+
+---
+
+## Architecture
+
+```text
+        Browser
+           │
+           ▼
+   Next.js (App Router)
+   ├── Route guard         redirect by cookie presence
+   ├── React components    list, filters, forms
+   └── /api route handlers login, logout, proxy
+           │
+           ▼
+   FastAPI  ──►  PostgreSQL / Redis
+```
+
+| Part | Responsibility |
+| --- | --- |
+| `proxy.ts` | Route guard: redirect based on whether a session cookie exists |
+| `app/api/login`, `app/api/logout` | Set and clear the httpOnly cookie |
+| `app/api/[...path]` | Proxy to the FastAPI backend, attaching the bearer token |
+| `lib/api.ts` | Browser-side fetch wrapper that sends the user to login on `401` |
+| `lib/productQuery.ts` | Parse and validate the list's URL parameters, build API parameters |
+| `lib/urlParams.ts` | Update URL parameters (and reset the page) |
+| `components/` | List, filter bar, debounced input, login form, buttons |
+| `types/` | API response types |
+
+---
+
+## Project Structure
+
+```text
+inventory-admin-v2/
+├── src/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── [...path]/route.ts
+│   │   │   ├── login/route.ts
+│   │   │   └── logout/route.ts
+│   │   ├── login/page.tsx
+│   │   ├── layout.tsx
+│   │   ├── globals.css
+│   │   └── page.tsx
+│   ├── components/
+│   │   ├── Button.tsx
+│   │   ├── DebouncedInput.tsx
+│   │   ├── LoginForm.tsx
+│   │   ├── LogoutButton.tsx
+│   │   ├── ProductFilters.tsx
+│   │   └── ProductList.tsx
+│   ├── lib/
+│   │   ├── api.ts
+│   │   ├── productQuery.ts
+│   │   └── urlParams.ts
+│   ├── types/api.ts
+│   └── proxy.ts
+├── next.config.ts
+├── package.json
+└── tsconfig.json
+```
+
+The structure changes as the project grows.
+
+---
+
+## Configuration
+
+Create a `.env.local` file in the project root:
+
+| Variable | Description |
+| --- | --- |
+| `API_BASE_URL` | Base URL of the FastAPI backend, for example `http://localhost:8000` or the live demo. Read on the server only. |
+
+`.env.local` is ignored by Git. Never commit real credentials.
+
+---
+
+## Local Development
+
+### Requirements
+
+* Node.js 20+
+* A running instance of the [Inventory Management API](https://github.com/gonfuentes112/inventory-management) (local, or the live demo above)
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/gonfuentes112/inventory-admin-v2.git
+cd inventory-admin-v2
+```
+
+### 2. Install dependencies
+
+```bash
+npm install
+```
+
+### 3. Configure the API address
+
+Create `.env.local` (see [Configuration](#configuration)).
+
+### 4. Start the development server
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The app is available at `http://localhost:3000`. Register a user through the API (`POST /users` in Swagger UI), then log in.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Checks
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npx prettier --check src
+npx eslint src
+npx tsc --noEmit
+npx next build
+```
 
-## Learn More
+---
 
-To learn more about Next.js, take a look at the following resources:
+## Engineering Decisions and Trade-offs
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### Proxy instead of calling the API from the browser
+The proxy adds a hop and some code, in exchange for keeping the JWT unreadable by page scripts and avoiding CORS and mixed-content problems.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### URL state instead of component state
+It needs a parsing and validation layer, but gives shareable links, working Back and refresh, and logic that can be unit tested without React.
 
-## Deploy on Vercel
+### No data-fetching library yet
+The first screens use plain `fetch` inside effects on purpose, to understand loading, error, and race-condition handling before replacing them with TanStack Query. The repeated fetch code (products, categories) is a known duplication that this step will remove.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### Known limitations
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+* The API enforces authorization. The catch-all proxy forwards any path to it, so it does not add access control of its own.
+* The proxy-to-API hop currently uses plain HTTP, because the demo backend has no TLS. A production setup would use HTTPS between the two.
+* Because all browser traffic reaches the API through the Next.js server, the API's per-IP login rate limit sees one client IP, so the limit is shared by every user.
+* Access tokens last 30 minutes and there is no refresh token or server-side logout. The cookie lifetime is hardcoded to match the token.
+* Name search uses `ILIKE '%text%'` without a trigram index, which is fine for a small catalog but would need an index at scale.
+* Accessibility has been considered (labelled controls, alert roles) but not audited.
+
+---
+
+## Project Status
+
+| Area | Status |
+| --- | --- |
+| Login, logout, protected routes, session expiry | ✅ Done |
+| Product list: pagination, search, filters, sorting | ✅ Done |
+| Create product form with validation and server error display | 🔧 In progress |
+| Product detail, edit, and stock add/remove | ⏳ Planned |
+| TanStack Query for data fetching | ⏳ Planned |
+| API types generated from the OpenAPI schema, runtime validation with Zod | ⏳ Planned |
+| Component tests (Vitest, React Testing Library) and an end-to-end test (Playwright) | ⏳ Planned |
+| GitHub Actions CI and deployment | ⏳ Planned |
+| Screenshots and a live demo | ⏳ Planned |
+
+---
+
+## How This Project Is Built
+
+I use Claude Code as a coach and reviewer while learning this stack. I type the code myself, and I use the review to understand design decisions and catch mistakes. The decisions above, and the bugs I found and fixed along the way (for example stale text in the debounced inputs, and pagination links that dropped the active filters), are the things I have worked through and can explain.
+
+---
+
+<a name="日本語"></a>
+
+# 🇯🇵 日本語
+
+> 🚧 **開発中のプロジェクトです。** ログイン機能と商品一覧（検索、フィルタ、ソート、ページネーション）は動作しています。商品作成フォームは実装中で、テスト、CI/CD、デプロイは今後の予定です。完了済みの内容と未完了の内容は、[プロジェクトの現在の状態](#プロジェクトの現在の状態)をご覧ください。
+
+## 概要
+
+**Inventory Admin** は、FastAPI製の在庫管理APIのためのWebフロントエンドです。先にバックエンド（JWT認証、PostgreSQL、Redis、Docker、AWS）を開発し、このプロジェクトでブラウザから使えるクライアントを作っています。
+
+私はPythonのバックエンド開発者であり、このプロジェクトはフロントエンドを基礎から学ぶためのものでもあります。画面の数ではなく、実際のアプリケーションで重要になる次の点に重点を置いています。
+
+* JWTをJavaScriptから読み取れないようにする（httpOnly Cookieとサーバー側プロキシ）
+* 保護されたルートと、セッション期限切れ時の適切な処理
+* ローディング、エラー、空状態の表示
+* 一覧の状態（フィルタ、ソート、ページ）の唯一の情報源としてURLを使用
+* アドレスバー由来の入力も含め、信頼できない入力の検証
+* TypeScriptの厳格な型付け
+
+バックエンドは **http://3.27.38.78:8000/docs** で公開しています。無料枠のEC2インスタンス1台でHTTP（暗号化なし）のまま稼働しているため、停止している場合があります。**実際のパスワードは絶対に入力せず**、お試し用のアカウントを登録してください。
+
+<!-- スクリーンショットを用意したらここに追加：
+![Product list](docs/images/product-list.png)
+-->
+
+---
+
+## 現在の機能
+
+### 認証
+
+* ログインフォーム：認証失敗、レート制限（`429`、再試行までの時間付き）、その他のエラーを区別して表示
+* JWTは**httpOnly Cookie**に保存するため、ページ上のJavaScriptからは読み取れません
+* ルートガードにより、未ログインのユーザーは`/login`へ、ログイン済みのユーザーはログインページから移動します
+* トークンの有効期限が切れると、次のAPI呼び出しでログインページに戻り、理由を表示します
+* ログアウトはサーバー側でCookieを削除します
+
+### 商品一覧
+
+* ページネーション付きの表（合計件数、前へ／次へ、「Page X of Y」）
+* 商品名の**検索**、**カテゴリーフィルタ**、**最低・最高価格**、id・名前・価格・数量での**ソート**
+* これらはすべてURLに保持されます（例：`/?search=lap&category_id=2&sort_by=price&sort_order=desc&page=2`）。そのため、表示状態をブックマーク・共有・リロードでき、ブラウザの戻るボタンも動作します
+* 入力はデバウンスされるため、1文字ごとにリクエストが送られることはありません
+* 在庫が基準値を下回る商品に「Low stock」バッジと数量のハイライトを表示
+* 空状態を区別：商品が1件もない、フィルタに一致する商品がない（「Clear filters」ボタン付き）、存在しないページ番号
+* 価格は浮動小数点数ではなく文字列として扱います
+* デザイントークンによるダークテーマ
+
+### バックエンドへの追加
+
+このフロントエンドの開発に伴い、APIリポジトリを1点変更しました。`GET /products`に`search`パラメータ（商品名の大文字小文字を区別しない一致検索）を追加しています。
+
+---
+
+## 技術的なポイント
+
+### 1. サーバー側プロキシでトークンをブラウザから隠す
+
+```text
+ブラウザ ──► Next.js  /api/*  ──► FastAPI
+               │
+               ├─ httpOnly Cookieを読み取り
+               └─ Authorization: Bearer <JWT> を付与
+```
+
+ブラウザはNext.jsサーバー上のルートとだけ通信します。ルートハンドラーがCookieからトークンを取り出し、`Authorization`ヘッダーを付けてAPIへ転送します。
+
+これにより、3つの問題を同時に解決します。
+
+* **XSS**：ページに挿入されたスクリプトはhttpOnly Cookieを読めないため、トークンを盗めません（ページを開いている間はユーザーとしてリクエストを送れてしまいますが、再利用できるトークンを盗まれるよりリスクは小さくなります）
+* **Mixed Content**：将来ページをHTTPSで配信しても、HTTPのAPIへの呼び出しがブラウザにブロックされません
+* **CORS**：ブラウザは同一オリジンへリクエストするため、クロスオリジンの設定が不要です
+
+Cookieは`httpOnly`、本番では`secure`、`sameSite=lax`で、トークンと同じ30分間有効です。
+
+上流のエラーも意味のあるレスポンスに変換します。APIに接続できない場合は`502`、サーバーの設定不備は`500`、APIが返す`401`、`404`、`422`、`429`はそのまま（`Retry-After`を含む）渡します。
+
+---
+
+### 2. ルートガード：楽観的なチェックであり、最終的な判断ではない
+
+```text
+リクエスト ──► ルートガード (proxy.ts)
+                   │
+            Cookieがあるか？
+              ┌────┴────┐
+             No         Yes
+              │          │
+              ▼          ▼
+        /loginへ       通過
+        リダイレクト
+```
+
+ガードはCookieが**存在するか**だけを確認します。高速で、保護されたページが一瞬表示されることも防げます。トークンの検証は行いません。最終的な判断はAPIが行い、期限切れや偽造されたトークンは`401`で拒否され、フロントエンドはユーザーをログインに戻します。セキュリティはフロントエンドのチェックに依存しません。
+
+---
+
+### 3. URLを唯一の情報源にする
+
+```text
+URL ──► parseProductQuery ──► 型付きクエリ ──► APIリクエスト ──► 表
+ ▲                                  │
+ └──── 操作でURLを更新 ◄─────────────┴── コントロールの表示にも反映
+```
+
+フィルタのコントロールと表は、互いに直接やり取りしません。コントロールはURLに書き込み、表はURLから読み取ります。
+
+* **信頼できない入力のパーサーは1つだけ。** アドレスバーには`?sort_by=banana&page=-5&min_price=abc`のような値を誰でも入力できます。`parseProductQuery`は生の文字列を型付きのオブジェクトに変換し、各フィールドを有効な値かデフォルト値にします。そのため、不正な値はエラー画面ではなく通常の表示になります。
+* **書き込み口も1つだけ。** URLの更新は1つのヘルパーで行い、フィルタが変わるたびにページ番号を削除します。5ページ目にいるユーザーが、存在しなくなったページに移動することはありません。
+* **`push`と`replace`の使い分け。** カテゴリーの選択は履歴に追加されるため、「戻る」で元に戻せます。文字入力は現在の履歴を置き換えるため、「戻る」で1文字ずつ戻ることはありません。
+
+---
+
+### 4. 競合状態と古いレスポンスへの対策
+
+フィルタを素早く変更すると複数のリクエストが送られ、完了する順序が前後することがあります。各fetchのエフェクトには、そのリクエストを無効にするクリーンアップがあり、遅れて届いた古いレスポンスが新しい結果を上書きすることはありません。
+
+---
+
+### 5. 金額は文字列で扱う
+
+APIは`Decimal`型の価格を文字列として返します。フロントエンドでも文字列のまま扱います。JavaScriptの`number`に変換すると、金額で浮動小数点の丸め誤差が発生するためです。
+
+---
+
+## アーキテクチャ
+
+```text
+        ブラウザ
+           │
+           ▼
+   Next.js (App Router)
+   ├── ルートガード        Cookieの有無でリダイレクト
+   ├── Reactコンポーネント  一覧、フィルタ、フォーム
+   └── /api ルートハンドラー ログイン、ログアウト、プロキシ
+           │
+           ▼
+   FastAPI  ──►  PostgreSQL / Redis
+```
+
+| 要素 | 役割 |
+| --- | --- |
+| `proxy.ts` | ルートガード：セッションCookieの有無によるリダイレクト |
+| `app/api/login`、`app/api/logout` | httpOnly Cookieの設定と削除 |
+| `app/api/[...path]` | FastAPIバックエンドへのプロキシ（Bearerトークンを付与） |
+| `lib/api.ts` | ブラウザ側のfetchラッパー（`401`でログインへ誘導） |
+| `lib/productQuery.ts` | 一覧のURLパラメータの解析・検証、APIパラメータの生成 |
+| `lib/urlParams.ts` | URLパラメータの更新（ページのリセットを含む） |
+| `components/` | 一覧、フィルタバー、デバウンス入力、ログインフォーム、ボタン |
+| `types/` | APIレスポンスの型 |
+
+---
+
+## プロジェクト構成
+
+```text
+inventory-admin-v2/
+├── src/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── [...path]/route.ts
+│   │   │   ├── login/route.ts
+│   │   │   └── logout/route.ts
+│   │   ├── login/page.tsx
+│   │   ├── layout.tsx
+│   │   ├── globals.css
+│   │   └── page.tsx
+│   ├── components/
+│   │   ├── Button.tsx
+│   │   ├── DebouncedInput.tsx
+│   │   ├── LoginForm.tsx
+│   │   ├── LogoutButton.tsx
+│   │   ├── ProductFilters.tsx
+│   │   └── ProductList.tsx
+│   ├── lib/
+│   │   ├── api.ts
+│   │   ├── productQuery.ts
+│   │   └── urlParams.ts
+│   ├── types/api.ts
+│   └── proxy.ts
+├── next.config.ts
+├── package.json
+└── tsconfig.json
+```
+
+構成はプロジェクトの成長に合わせて変わります。
+
+---
+
+## 設定
+
+プロジェクトのルートに`.env.local`を作成してください。
+
+| 変数 | 説明 |
+| --- | --- |
+| `API_BASE_URL` | FastAPIバックエンドのベースURL（例：`http://localhost:8000`、または上記のライブデモ）。サーバー側でのみ使用します。 |
+
+`.env.local`はGitの管理対象外です。実際の認証情報は絶対にコミットしないでください。
+
+---
+
+## ローカル環境での実行
+
+### 必要な環境
+
+* Node.js 20+
+* 起動中の[Inventory Management API](https://github.com/gonfuentes112/inventory-management)（ローカル、または上記のライブデモ）
+
+### 1. リポジトリをクローン
+
+```bash
+git clone https://github.com/gonfuentes112/inventory-admin-v2.git
+cd inventory-admin-v2
+```
+
+### 2. 依存関係をインストール
+
+```bash
+npm install
+```
+
+### 3. APIのアドレスを設定
+
+`.env.local`を作成します（[設定](#設定)を参照）。
+
+### 4. 開発サーバーを起動
+
+```bash
+npm run dev
+```
+
+アプリは`http://localhost:3000`で利用できます。APIでユーザーを登録し（Swagger UIの`POST /users`）、ログインしてください。
+
+### チェック
+
+```bash
+npx prettier --check src
+npx eslint src
+npx tsc --noEmit
+npx next build
+```
+
+---
+
+## 設計上の判断とトレードオフ
+
+### ブラウザから直接ではなくプロキシ経由でAPIを呼ぶ
+プロキシによって経路とコードは増えますが、その代わりにJWTをページのスクリプトから読めないようにでき、CORSやMixed Contentの問題も避けられます。
+
+### コンポーネントの状態ではなくURLで状態を管理
+解析と検証のレイヤーが必要になりますが、共有できるリンク、動作する戻る・リロード、Reactなしでテストできるロジックが得られます。
+
+### データ取得ライブラリは未導入
+最初の画面では、ローディング、エラー、競合状態の処理を理解するために、あえてエフェクト内で素の`fetch`を使っています。商品とカテゴリーで重複しているfetchのコードは既知の重複で、TanStack Queryの導入時に解消する予定です。
+
+### 既知の制限
+
+* 認可はAPI側で行います。キャッチオールのプロキシは任意のパスをAPIに転送するだけで、独自のアクセス制御は追加していません。
+* プロキシからAPIへの通信は、デモのバックエンドにTLSがないため、現在はHTTPです。本番運用では両者の間もHTTPSにします。
+* ブラウザからの通信はすべてNext.jsサーバー経由でAPIに届くため、APIのIPごとのログインレート制限では全ユーザーが同じクライアントIPに見え、制限が全員で共有されます。
+* アクセストークンの有効期間は30分で、リフレッシュトークンやサーバー側のログアウトはありません。Cookieの有効期間はトークンに合わせて固定値にしています。
+* 名前検索は、トライグラムインデックスなしの`ILIKE '%text%'`です。小規模なカタログでは問題ありませんが、規模が大きくなるとインデックスが必要です。
+* アクセシビリティ（ラベル付きのコントロール、alertロール）は考慮していますが、監査は行っていません。
+
+---
+
+## プロジェクトの現在の状態
+
+| 領域 | 状態 |
+| --- | --- |
+| ログイン、ログアウト、保護されたルート、セッション期限切れ | ✅ 完了 |
+| 商品一覧：ページネーション、検索、フィルタ、ソート | ✅ 完了 |
+| 検証とサーバーエラー表示を備えた商品作成フォーム | 🔧 実装中 |
+| 商品詳細、編集、在庫の追加・削除 | ⏳ 予定 |
+| データ取得にTanStack Queryを導入 | ⏳ 予定 |
+| OpenAPIスキーマからのAPI型生成、Zodによる実行時検証 | ⏳ 予定 |
+| コンポーネントテスト（Vitest、React Testing Library）とE2Eテスト（Playwright） | ⏳ 予定 |
+| GitHub ActionsによるCIとデプロイ | ⏳ 予定 |
+| スクリーンショットとライブデモ | ⏳ 予定 |
+
+---
+
+## このプロジェクトの進め方
+
+この技術スタックを学ぶ過程で、Claude Codeをコーチ兼レビュアーとして使っています。コードは自分で書き、レビューを通じて設計上の判断を理解し、間違いを見つけています。上記の設計判断と、その過程で見つけて修正したバグ（例：デバウンス入力の古い文字列の残り、ページネーションのリンクがフィルタを引き継がなかった問題）は、自分で取り組み、説明できる内容です。
+
+---
+
+**Repository:** https://github.com/gonfuentes112/inventory-admin-v2
