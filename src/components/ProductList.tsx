@@ -11,6 +11,7 @@ import {
   hasActiveFilters,
 } from "@/lib/productQuery";
 import { withUpdates } from "@/lib/urlParams";
+import Link from "next/link";
 
 const LOW_STOCK_THRESHOLD = 10;
 const PAGE_SIZE = 20;
@@ -126,7 +127,12 @@ export default function ProductList() {
                   data-testid={`product-row-${item.id}`}
                 >
                   <td className="px-3 py-2">
-                    {item.name}
+                    <Link
+                      href={`/products/${item.id}`}
+                      className="hover:underline"
+                    >
+                      {item.name}
+                    </Link>
                     {item.quantity < LOW_STOCK_THRESHOLD && (
                       <span className="ml-2 rounded-full bg-danger-bg px-2 py-1 text-xs font-medium text-danger-fg">
                         Low stock
@@ -135,7 +141,7 @@ export default function ProductList() {
                   </td>
 
                   <td className="max-w-xs truncate px-3 py-2">
-                    {item.description ?? "No description"}
+                    {item.description || "No description"}
                   </td>
 
                   <td className="px-3 py-2 text-right">{item.price}</td>
