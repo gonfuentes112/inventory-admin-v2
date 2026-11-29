@@ -1,4 +1,6 @@
-import type { ProductCreate } from "@/types/api";
+import type { ProductCreate, ProductUpdate } from "@/types/api";
+
+export type ProductDetailsValues = Omit<ProductFormValues, "quantity">;
 
 const MAX_QUANTITY = 2_147_483_647;
 
@@ -18,6 +20,18 @@ function isStorablePrice(text: string): boolean {
   return PRICE_PATTERN.test(text);
 }
 
+//   ^    start of the text
+//   \d+  one or more digits
+//   $    end of the text
+//
+// Accepts: "0", "42"
+// Rejects: "", "-1", "1.5", " 3", "1e5"
+const WHOLE_NUMBER_PATTERN = /^\d+$/;
+
+function isWholeNumber(text: string): boolean {
+  return WHOLE_NUMBER_PATTERN.test(text);
+}
+
 export type ProductFormValues = {
   name: string;
   description: string;
@@ -30,9 +44,9 @@ export type ProductFormErrors = Partial<
   Record<keyof ProductFormValues, string>
 >;
 
-export function validateProductForm(values: ProductFormValues): {
+export function validateProductDetails(values: ProductDetailsValues): {
   errors: ProductFormErrors;
-  payload: ProductCreate | null;
+  payload: ProductUpdate | null;
 } {
   const errors: ProductFormErrors = {};
 
@@ -40,19 +54,15 @@ export function validateProductForm(values: ProductFormValues): {
   const description = values.description.trim();
   const price = values.price.trim();
   const categoryId = values.categoryId.trim();
-  const quantity = values.quantity.trim();
 
-  // Name
   if (name.length < 1 || name.length > 200) {
     errors.name = "Name must be between 1 and 200 characters";
   }
 
-  // Price
   if (!isStorablePrice(price)) {
-    errors.price = "Enter a non-negative price with at most 2 decimals";
+    errors.price = "Enter a valid non-negative price";
   }
 
-  // Category
   const parsedCategoryId = Number(categoryId);
 
   if (
@@ -63,36 +73,84 @@ export function validateProductForm(values: ProductFormValues): {
     errors.categoryId = "Select a category";
   }
 
-  // Quantity
-  const parsedQuantity = Number(quantity);
-
-  //   ^    start of the text
-//   \d+  one or more digits
-//   $    end of the text
-//
-// Accepts: "0", "42"
-// Rejects: "", "-1", "1.5", " 3", "1e5"
-const WHOLE_NUMBER_PATTERN = /^\d+$/;
-
-function isWholeNumber(text: string): boolean {
-  return WHOLE_NUMBER_PATTERN.test(text);
-}
-
-if (!isWholeNumber(quantity) || parsedQuantity > MAX_QUANTITY) {
-    errors.quantity = "Quantity must be a non-negative whole number";
-  }
-
   if (Object.keys(errors).length > 0) {
     return { errors, payload: null };
   }
 
+  return {
+    errors,
+    payload: {
+      name,
+      description,
+      price,
+      category_id: parsedCategoryId,
+    },
+  };
+}
+
+export function validateProductForm(values: ProductFormValues): {
+  errors: ProductFormErrors;
+  payload: ProductCreate | null;
+} {
+  const details = validateProductDetails(values);
+  const errors: ProductFormErrors = { ...details.errors };
+
+  const quantity = values.quantity.trim();
+
+  // Quantity
+  const parsedQuantity = Number(quantity);
+
+  if (!isWholeNumber(quantity) || parsedQuantity > MAX_QUANTITY) {
+    errors.quantity = "Quantity must be a non-negative whole number";
+  }
+
+  if (!details.payload || errors.quantity) {
+    return { errors, payload: null };
+  }
+
   const payload: ProductCreate = {
-    name,
-    description: description === "" ? null : description,
-    price,
-    category_id: parsedCategoryId,
+    ...details.payload,
+    description: details.payload.description || null,
     quantity: parsedQuantity,
   };
 
   return { errors, payload };
+}
+
+type ValidationErrorBody = {
+  detail?: { loc?: (string | number)[]; msg?: string }[];
+};
+
+const SERVER_FIELD_MAP: Record<string, keyof ProductFormValues> = {
+  name: "name",
+  description: "description",
+  price: "price",
+  category_id: "categoryId",
+  quantity: "quantity",
+};
+
+// Turns FastAPI's 422 response body into errors the form can display.
+export function mapServerErrors(body: ValidationErrorBody): {
+  errors: ProductFormErrors;
+  formError: string | null;
+} {
+  const errors: ProductFormErrors = {};
+  let formError: string | null = null;
+
+  for (const issue of body.detail ?? []) {
+    const formField = SERVER_FIELD_MAP[String(issue.loc?.[1] ?? "")];
+    const message = issue.msg ?? "Invalid value";
+
+    if (formField) {
+      errors[formField] = message;
+    } else {
+      formError = message;
+    }
+  }
+
+  if (!formError && Object.keys(errors).length === 0) {
+    formError = "The server rejected the submitted data.";
+  }
+
+  return { errors, formError };
 }

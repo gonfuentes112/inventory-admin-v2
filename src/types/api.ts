@@ -28,3 +28,10 @@ export type ProductCreate = {
   category_id: number;
   quantity: number;
 };
+
+export type ProductUpdate = {
+  name: string;
+  description: string;
+  price: string;
+  category_id: number;
+};

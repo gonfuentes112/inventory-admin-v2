@@ -1,15 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-
 import { apiFetch } from "@/lib/api";
+
 import {
   validateProductForm,
   type ProductFormValues,
   type ProductFormErrors,
+  mapServerErrors,
 } from "@/lib/productForm";
-import type { Category } from "@/types/api";
+import ProductFields from "@/components/ProductFields";
 
 const EMPTY_VALUES: ProductFormValues = {
   name: "",
@@ -27,41 +28,6 @@ export default function ProductForm() {
   const [errors, setErrors] = useState<ProductFormErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [categoryError, setCategoryError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let ignore = false;
-
-    async function loadCategories() {
-      try {
-        const res = await apiFetch("/api/categories");
-
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-
-        const json: Category[] = await res.json();
-
-        if (!ignore) {
-          setCategories(json);
-        }
-      } catch (error) {
-        if (!ignore) {
-          setCategoryError(
-            error instanceof Error ? error.message : "Unknown error",
-          );
-        }
-      }
-    }
-
-    loadCategories();
-
-    return () => {
-      ignore = true;
-    };
-  }, []);
 
   function setField(name: keyof ProductFormValues, value: string) {
     setValues((current) => ({
@@ -105,44 +71,9 @@ export default function ProductForm() {
       }
 
       if (res.status === 422) {
-        const body = (await res.json()) as {
-          detail?: {
-            loc?: (string | number)[];
-            msg?: string;
-          }[];
-        };
-
-        const fieldMap: Record<string, keyof ProductFormValues> = {
-          name: "name",
-          description: "description",
-          price: "price",
-          category_id: "categoryId",
-          quantity: "quantity",
-        };
-
-        const serverErrors: ProductFormErrors = {};
-        let generalError: string | null = null;
-
-        for (const issue of body.detail ?? []) {
-          const fieldName = String(issue.loc?.[1] ?? "");
-          const formField = fieldMap[fieldName];
-          const message = issue.msg ?? "Invalid value";
-
-          if (formField) {
-            serverErrors[formField] = message;
-          } else {
-            generalError = message;
-          }
-        }
-
-        setErrors(serverErrors);
-
-        if (generalError) {
-          setFormError(generalError);
-        } else if (Object.keys(serverErrors).length === 0) {
-          setFormError("The server rejected the submitted data.");
-        }
-
+        const mapped = mapServerErrors(await res.json());
+        setErrors(mapped.errors);
+        setFormError(mapped.formError);
         return;
       }
 
@@ -167,83 +98,7 @@ export default function ProductForm() {
 
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-4">
-      <label className="block">
-        <span className="mb-1 block text-sm font-medium">Name</span>
-        <input
-          type="text"
-          value={values.name}
-          onChange={(event) => setField("name", event.target.value)}
-          className="w-full rounded border border-border bg-background px-3 py-2 text-foreground"
-          aria-invalid={!!errors.name}
-        />
-        {errors.name && (
-          <span role="alert" className="mt-1 block text-sm text-danger-fg">
-            {errors.name}
-          </span>
-        )}
-      </label>
-
-      <label className="block">
-        <span className="mb-1 block text-sm font-medium">Description</span>
-        <textarea
-          value={values.description}
-          onChange={(event) => setField("description", event.target.value)}
-          className="w-full rounded border border-border bg-background px-3 py-2 text-foreground"
-          aria-invalid={!!errors.description}
-        />
-        {errors.description && (
-          <span role="alert" className="mt-1 block text-sm text-danger-fg">
-            {errors.description}
-          </span>
-        )}
-      </label>
-
-      <label className="block">
-        <span className="mb-1 block text-sm font-medium">Price</span>
-        <input
-          type="text"
-          inputMode="decimal"
-          value={values.price}
-          onChange={(event) => setField("price", event.target.value)}
-          className="w-full rounded border border-border bg-background px-3 py-2 text-foreground"
-          aria-invalid={!!errors.price}
-        />
-        {errors.price && (
-          <span role="alert" className="mt-1 block text-sm text-danger-fg">
-            {errors.price}
-          </span>
-        )}
-      </label>
-
-      <label className="block">
-        <span className="mb-1 block text-sm font-medium">Category</span>
-        <select
-          value={values.categoryId}
-          onChange={(event) => setField("categoryId", event.target.value)}
-          className="w-full rounded border border-border bg-background px-3 py-2 text-foreground"
-          aria-invalid={!!errors.categoryId}
-        >
-          <option value="">Select a category</option>
-          {categories.map((category) => (
-            <option key={category.id} value={category.id}>
-              {category.name}
-            </option>
-          ))}
-        </select>
-
-        {errors.categoryId && (
-          <span role="alert" className="mt-1 block text-sm text-danger-fg">
-            {errors.categoryId}
-          </span>
-        )}
-
-        {categoryError && (
-          <span role="alert" className="mt-1 block text-sm text-danger-fg">
-            Could not load categories: {categoryError}
-          </span>
-        )}
-      </label>
-
+      <ProductFields values={values} errors={errors} onChange={setField} />
       <label className="block">
         <span className="mb-1 block text-sm font-medium">Quantity</span>
         <input

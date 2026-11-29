@@ -1,11 +1,10 @@
 "use client";
-import { Category } from "@/types/api";
-import { useEffect, useState } from "react";
+import { useCategories } from "@/lib/useCategories";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import Button from "@/components/Button";
 import DebouncedInput from "@/components/DebouncedInput";
-import { apiFetch } from "@/lib/api";
+
 import { parseProductQuery, SORT_FIELDS } from "@/lib/productQuery";
 import { withUpdates } from "@/lib/urlParams";
 
@@ -13,6 +12,7 @@ export default function ProductFilters() {
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
+  const { categories, categoryError } = useCategories();
 
   const query = parseProductQuery(searchParams);
 
@@ -31,30 +31,6 @@ export default function ProductFilters() {
       router.replace(url);
     }
   }
-
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [categoryError, setCategoryError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let ignore = false;
-
-    async function loadCategories() {
-      try {
-        const res = await apiFetch("/api/categories");
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json: Category[] = await res.json();
-        if (!ignore) setCategories(json);
-      } catch (e) {
-        if (!ignore)
-          setCategoryError(e instanceof Error ? e.message : "Unknown error");
-      }
-    }
-
-    loadCategories();
-    return () => {
-      ignore = true;
-    };
-  }, []);
 
   const inputClassName =
     "rounded border border-border bg-background px-3 py-2 text-foreground";
