@@ -4,9 +4,9 @@ An admin frontend for my [Inventory Management API](https://github.com/gonfuente
 
 [Inventory Management API](https://github.com/gonfuentes112/inventory-management)用の管理画面フロントエンドです。**Next.js、React、TypeScript、Tailwind CSS**で開発しています。
 
-> 🚧 **Work in progress.** The login flow and the product list (search, filters, sorting, pagination) work. Product creation is in progress, and testing, CI/CD, and deployment are still planned. See [Project Status](#project-status) for what is done and what is not.
+> 🚧 **Work in progress.** The login flow, the product list (search, filters, sorting, pagination), and product creation work. The product page (details, editing, stock changes) is in progress, and testing, CI/CD, and deployment are still planned. See [Project Status](#project-status) for what is done and what is not.
 >
-> 🚧 **開発中です。** ログイン機能と商品一覧（検索、フィルタ、ソート、ページネーション）は動作しています。商品作成は実装中で、テスト、CI/CD、デプロイは今後の予定です。詳細は[プロジェクトの現在の状態](#プロジェクトの現在の状態)をご覧ください。
+> 🚧 **開発中です。** ログイン機能、商品一覧（検索、フィルタ、ソート、ページネーション）、商品作成は動作しています。商品ページ（詳細、編集、在庫変更）は実装中で、テスト、CI/CD、デプロイは今後の予定です。詳細は[プロジェクトの現在の状態](#プロジェクトの現在の状態)をご覧ください。
 
 **Languages:** [English](#english) | [日本語](#日本語)
 
@@ -45,7 +45,7 @@ The backend is live at **http://3.27.38.78:8000/docs**. It is served over plain 
 * The JWT is stored in an **httpOnly cookie**, so page JavaScript can never read it
 * A route guard redirects visitors without a session to `/login`, and logged-in users away from it
 * If the token expires, the next API call returns the user to the login page with an explanatory notice
-* Logout clears the cookie on the server
+* Logout clears the cookie on the server and reloads the page, so no form data stays in the browser's memory
 
 ### Product List
 
@@ -57,6 +57,14 @@ The backend is live at **http://3.27.38.78:8000/docs**. It is served over plain 
 * Separate empty states: no products at all, no products matching the filters (with a "Clear filters" button), and a page number that does not exist
 * Prices are handled as strings, never floating-point numbers
 * Dark theme using design tokens
+
+### Create Product
+
+* A form at `/products/new` for name, description, price, category, and quantity
+* Browser validation that follows the API and database limits (name length, a price with at most two decimals, a non-negative whole quantity)
+* Server errors (`422`, or `404` for a category that no longer exists) appear next to the relevant field, and other failures appear as a form message
+* The submit button is disabled while saving, to prevent double submissions
+* After saving, the list opens with the newest product first, and the form is empty on the next visit
 
 ### Backend Additions
 
@@ -158,7 +166,8 @@ The API serializes `Decimal` prices as strings. The frontend keeps them as strin
 | `lib/api.ts` | Browser-side fetch wrapper that sends the user to login on `401` |
 | `lib/productQuery.ts` | Parse and validate the list's URL parameters, build API parameters |
 | `lib/urlParams.ts` | Update URL parameters (and reset the page) |
-| `components/` | List, filter bar, debounced input, login form, buttons |
+| `lib/productForm.ts` | Validate the create form and build the API request body |
+| `components/` | List, filter bar, debounced input, product form, login form, buttons |
 | `types/` | API response types |
 
 ---
@@ -173,19 +182,24 @@ inventory-admin-v2/
 │   │   │   ├── [...path]/route.ts
 │   │   │   ├── login/route.ts
 │   │   │   └── logout/route.ts
+│   │   ├── (app)/
+│   │   │   ├── products/new/page.tsx
+│   │   │   ├── layout.tsx
+│   │   │   └── page.tsx
 │   │   ├── login/page.tsx
 │   │   ├── layout.tsx
-│   │   ├── globals.css
-│   │   └── page.tsx
+│   │   └── globals.css
 │   ├── components/
 │   │   ├── Button.tsx
 │   │   ├── DebouncedInput.tsx
 │   │   ├── LoginForm.tsx
 │   │   ├── LogoutButton.tsx
 │   │   ├── ProductFilters.tsx
+│   │   ├── ProductForm.tsx
 │   │   └── ProductList.tsx
 │   ├── lib/
 │   │   ├── api.ts
+│   │   ├── productForm.ts
 │   │   ├── productQuery.ts
 │   │   └── urlParams.ts
 │   ├── types/api.ts
@@ -282,8 +296,8 @@ The first screens use plain `fetch` inside effects on purpose, to understand loa
 | --- | --- |
 | Login, logout, protected routes, session expiry | ✅ Done |
 | Product list: pagination, search, filters, sorting | ✅ Done |
-| Create product form with validation and server error display | 🔧 In progress |
-| Product detail, edit, and stock add/remove | ⏳ Planned |
+| Create product form with validation and server error display | ✅ Done |
+| Product detail, edit, and stock add/remove | 🔧 In progress |
 | TanStack Query for data fetching | ⏳ Planned |
 | API types generated from the OpenAPI schema, runtime validation with Zod | ⏳ Planned |
 | Component tests (Vitest, React Testing Library) and an end-to-end test (Playwright) | ⏳ Planned |
@@ -333,7 +347,7 @@ I use Claude Code as a coach and reviewer while learning this stack. I type the 
 * JWTは**httpOnly Cookie**に保存するため、ページ上のJavaScriptからは読み取れません
 * ルートガードにより、未ログインのユーザーは`/login`へ、ログイン済みのユーザーはログインページから移動します
 * トークンの有効期限が切れると、次のAPI呼び出しでログインページに戻り、理由を表示します
-* ログアウトはサーバー側でCookieを削除します
+* ログアウトはサーバー側でCookieを削除してページを再読み込みするため、入力内容がブラウザのメモリに残りません
 
 ### 商品一覧
 
@@ -345,6 +359,14 @@ I use Claude Code as a coach and reviewer while learning this stack. I type the 
 * 空状態を区別：商品が1件もない、フィルタに一致する商品がない（「Clear filters」ボタン付き）、存在しないページ番号
 * 価格は浮動小数点数ではなく文字列として扱います
 * デザイントークンによるダークテーマ
+
+### 商品作成
+
+* `/products/new`のフォームで、名前、説明、価格、カテゴリー、数量を入力します
+* ブラウザ側の検証は、APIとデータベースの制限に合わせています（名前の長さ、小数点以下2桁までの価格、0以上の整数の数量）
+* サーバーのエラー（`422`、または存在しなくなったカテゴリーの`404`）は該当する項目の横に表示し、その他の失敗はフォーム全体のメッセージとして表示します
+* 二重送信を防ぐため、保存中は送信ボタンを無効にします
+* 保存後は新しい順で一覧を表示し、次に開いたフォームは空になっています
 
 ### バックエンドへの追加
 
@@ -446,7 +468,8 @@ APIは`Decimal`型の価格を文字列として返します。フロントエ�
 | `lib/api.ts` | ブラウザ側のfetchラッパー（`401`でログインへ誘導） |
 | `lib/productQuery.ts` | 一覧のURLパラメータの解析・検証、APIパラメータの生成 |
 | `lib/urlParams.ts` | URLパラメータの更新（ページのリセットを含む） |
-| `components/` | 一覧、フィルタバー、デバウンス入力、ログインフォーム、ボタン |
+| `lib/productForm.ts` | 作成フォームの検証とAPIリクエスト本文の生成 |
+| `components/` | 一覧、フィルタバー、デバウンス入力、商品フォーム、ログインフォーム、ボタン |
 | `types/` | APIレスポンスの型 |
 
 ---
@@ -461,19 +484,24 @@ inventory-admin-v2/
 │   │   │   ├── [...path]/route.ts
 │   │   │   ├── login/route.ts
 │   │   │   └── logout/route.ts
+│   │   ├── (app)/
+│   │   │   ├── products/new/page.tsx
+│   │   │   ├── layout.tsx
+│   │   │   └── page.tsx
 │   │   ├── login/page.tsx
 │   │   ├── layout.tsx
-│   │   ├── globals.css
-│   │   └── page.tsx
+│   │   └── globals.css
 │   ├── components/
 │   │   ├── Button.tsx
 │   │   ├── DebouncedInput.tsx
 │   │   ├── LoginForm.tsx
 │   │   ├── LogoutButton.tsx
 │   │   ├── ProductFilters.tsx
+│   │   ├── ProductForm.tsx
 │   │   └── ProductList.tsx
 │   ├── lib/
 │   │   ├── api.ts
+│   │   ├── productForm.ts
 │   │   ├── productQuery.ts
 │   │   └── urlParams.ts
 │   ├── types/api.ts
@@ -570,8 +598,8 @@ npx next build
 | --- | --- |
 | ログイン、ログアウト、保護されたルート、セッション期限切れ | ✅ 完了 |
 | 商品一覧：ページネーション、検索、フィルタ、ソート | ✅ 完了 |
-| 検証とサーバーエラー表示を備えた商品作成フォーム | 🔧 実装中 |
-| 商品詳細、編集、在庫の追加・削除 | ⏳ 予定 |
+| 検証とサーバーエラー表示を備えた商品作成フォーム | ✅ 完了 |
+| 商品詳細、編集、在庫の追加・削除 | 🔧 実装中 |
 | データ取得にTanStack Queryを導入 | ⏳ 予定 |
 | OpenAPIスキーマからのAPI型生成、Zodによる実行時検証 | ⏳ 予定 |
 | コンポーネントテスト（Vitest、React Testing Library）とE2Eテスト（Playwright） | ⏳ 予定 |
