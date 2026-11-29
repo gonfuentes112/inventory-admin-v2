@@ -2,6 +2,22 @@ import type { ProductCreate } from "@/types/api";
 
 const MAX_QUANTITY = 2_147_483_647;
 
+// The database column is Numeric(12, 2):
+// at most 10 digits before the point and 2 after it.
+//
+//   ^             start of the text
+//   \d{1,10}      1 to 10 digits
+//   (\.\d{1,2})?  optionally, a point followed by 1 or 2 digits
+//   $             end of the text
+//
+// Accepts: "0", "19.9", "19.99"
+// Rejects: "", "-1", "1.", ".5", "1.999", "1,50"
+const PRICE_PATTERN = /^\d{1,10}(\.\d{1,2})?$/;
+
+function isStorablePrice(text: string): boolean {
+  return PRICE_PATTERN.test(text);
+}
+
 export type ProductFormValues = {
   name: string;
   description: string;
@@ -32,7 +48,7 @@ export function validateProductForm(values: ProductFormValues): {
   }
 
   // Price
-  if (!/^\d{1,10}(\.\d{1,2})?$/.test(price)) {
+  if (!isStorablePrice(price)) {
     errors.price = "Enter a non-negative price with at most 2 decimals";
   }
 
@@ -50,11 +66,19 @@ export function validateProductForm(values: ProductFormValues): {
   // Quantity
   const parsedQuantity = Number(quantity);
 
-  if (
-    !/^\d+$/.test(quantity) ||
-    !Number.isSafeInteger(parsedQuantity) ||
-    parsedQuantity > MAX_QUANTITY
-  ) {
+  //   ^    start of the text
+//   \d+  one or more digits
+//   $    end of the text
+//
+// Accepts: "0", "42"
+// Rejects: "", "-1", "1.5", " 3", "1e5"
+const WHOLE_NUMBER_PATTERN = /^\d+$/;
+
+function isWholeNumber(text: string): boolean {
+  return WHOLE_NUMBER_PATTERN.test(text);
+}
+
+if (!isWholeNumber(quantity) || parsedQuantity > MAX_QUANTITY) {
     errors.quantity = "Quantity must be a non-negative whole number";
   }
 

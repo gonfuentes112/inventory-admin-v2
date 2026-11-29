@@ -15,8 +15,17 @@ function isSortField(value: string): value is SortField {
   return (SORT_FIELDS as readonly string[]).includes(value);
 }
 
+//   ^         start of the text
+//   \d+       one or more digits
+//   (\.\d+)?  optionally, a point followed by one or more digits
+//   $         end of the text
+//
+// No digit limit, unlike the form: this only filters a search
+// and nothing is stored.
+const FILTER_PRICE_PATTERN = /^\d+(\.\d+)?$/;
+
 function isValidPrice(value: string): boolean {
-  return /^\d+(\.\d+)?$/.test(value);
+  return FILTER_PRICE_PATTERN.test(value);
 }
 
 export function parseProductQuery(params: URLSearchParams): ProductQuery {

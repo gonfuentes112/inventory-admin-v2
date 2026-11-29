@@ -12,5 +12,11 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
+  // Run the guard on every path EXCEPT those starting with
+  // api, _next/static, _next/image or favicon.ico.
+  //
+  //   /            every path begins with a slash
+  //   (?!a|b|c)    "what follows must not start with a, b or c"
+  //   .*           then any characters
   matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"],
 };
