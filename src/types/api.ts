@@ -20,3 +20,11 @@ export type Category = {
   id: number;
   name: string;
 };
+
+export type ProductCreate = {
+  name: string;
+  description: string | null;
+  price: string;
+  category_id: number;
+  quantity: number;
+};
