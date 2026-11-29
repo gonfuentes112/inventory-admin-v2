@@ -1,17 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import Button from "./Button";
 
 export default function LogoutButton() {
-  const router = useRouter();
-
   async function handleLogout() {
     try {
       const res = await fetch("/api/logout", { method: "POST" });
 
       if (res.ok) {
-        router.push("/login");
+        // Full page load on purpose: it clears preserved form state (e.g. the password).
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign("/login");
         return;
       }
       console.error("Logout failed:", res.status);
