@@ -9,6 +9,8 @@ import type { Product } from "@/types/api";
 import EditProductForm from "@/components/EditProductForm";
 import Button from "@/components/Button";
 
+import StockPanel from "@/components/StockPanel";
+
 type ProductDetailProps = {
   productId: number;
 };
@@ -126,6 +128,9 @@ export default function ProductDetail({ productId }: ProductDetailProps) {
           </dd>
         </div>
       </dl>
+
+      <StockPanel product={product} onChanged={setProduct} />
+
       <div className="flex items-center gap-4">
         <Button onClick={() => setEditing(true)}>Edit</Button>
 

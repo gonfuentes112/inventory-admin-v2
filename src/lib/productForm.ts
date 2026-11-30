@@ -154,3 +154,19 @@ export function mapServerErrors(body: ValidationErrorBody): {
 
   return { errors, formError };
 }
+
+export function parseStockAmount(text: string): number | null {
+  const trimmed = text.trim();
+
+  if (!isWholeNumber(trimmed)) {
+    return null;
+  }
+
+  const amount = Number(trimmed);
+
+  if (amount < 1 || amount > MAX_QUANTITY) {
+    return null;
+  }
+
+  return amount;
+}

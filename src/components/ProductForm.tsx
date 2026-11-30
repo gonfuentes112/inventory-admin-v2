@@ -11,6 +11,7 @@ import {
   mapServerErrors,
 } from "@/lib/productForm";
 import ProductFields from "@/components/ProductFields";
+import type { Product } from "@/types/api";
 
 const EMPTY_VALUES: ProductFormValues = {
   name: "",
@@ -65,8 +66,9 @@ export default function ProductForm() {
       });
 
       if (res.ok) {
+        const created: Product = await res.json();
         setValues(EMPTY_VALUES);
-        router.push("/?sort_by=id&sort_order=desc");
+        router.push(`/products/${created.id}`);
         return;
       }
 
