@@ -6,6 +6,8 @@ import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { useCategories } from "@/lib/useCategories";
 import type { Product } from "@/types/api";
+import EditProductForm from "@/components/EditProductForm";
+import Button from "@/components/Button";
 
 type ProductDetailProps = {
   productId: number;
@@ -15,6 +17,7 @@ export default function ProductDetail({ productId }: ProductDetailProps) {
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
 
   const { categories, categoryError } = useCategories();
 
@@ -25,6 +28,7 @@ export default function ProductDetail({ productId }: ProductDetailProps) {
       setLoading(true);
       setError(null);
       setProduct(null);
+      setEditing(false);
 
       try {
         const res = await apiFetch(`/api/products/${productId}`);
@@ -80,6 +84,18 @@ export default function ProductDetail({ productId }: ProductDetailProps) {
   if (!product) {
     return null;
   }
+  if (editing) {
+    return (
+      <EditProductForm
+        product={product}
+        onSaved={(updated) => {
+          setProduct(updated);
+          setEditing(false);
+        }}
+        onCancel={() => setEditing(false)}
+      />
+    );
+  }
 
   const category = categories.find((item) => item.id === product.category_id);
 
@@ -110,10 +126,13 @@ export default function ProductDetail({ productId }: ProductDetailProps) {
           </dd>
         </div>
       </dl>
+      <div className="flex items-center gap-4">
+        <Button onClick={() => setEditing(true)}>Edit</Button>
 
-      <Link href="/" className="text-sm text-muted hover:text-foreground">
-        Back to products
-      </Link>
+        <Link href="/" className="text-sm text-muted hover:text-foreground">
+          Back to products
+        </Link>
+      </div>
     </div>
   );
 }
