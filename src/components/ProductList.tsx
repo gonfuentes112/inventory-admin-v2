@@ -1,8 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
 import type { Product, Paginated } from "@/types/api";
-import { apiFetch } from "@/lib/api";
+
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import Button from "./Button";
 import {
@@ -13,14 +12,13 @@ import {
 import { withUpdates } from "@/lib/urlParams";
 import Link from "next/link";
 
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { fetchJson } from "@/lib/api";
+
 const LOW_STOCK_THRESHOLD = 10;
 const PAGE_SIZE = 20;
 
 export default function ProductList() {
-  const [data, setData] = useState<Paginated<Product> | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -33,45 +31,22 @@ export default function ProductList() {
 
   const queryString = apiParams.toString();
 
-  useEffect(() => {
-    let ignore = false;
+  const { data, error, isPending, isError, isPlaceholderData } = useQuery({
+    queryKey: ["products", queryString],
+    queryFn: () =>
+      fetchJson<Paginated<Product>>(`/api/products?${queryString}`),
+    placeholderData: keepPreviousData,
+  });
 
-    async function load() {
-      setLoading(true);
-      setError(null);
+  if (isPending) {
+    return <p className="text-muted">Loading...</p>;
+  }
 
-      try {
-        const res = await apiFetch(`/api/products?${queryString}`);
+  if (isError) {
+    return <p className="text-danger-fg">Error: {error.message}</p>;
+  }
 
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-        const json: Paginated<Product> = await res.json();
-
-        if (!ignore) {
-          setData(json);
-        }
-      } catch (e) {
-        if (!ignore) {
-          setError(e instanceof Error ? e.message : "Unknown error");
-        }
-      } finally {
-        if (!ignore) {
-          setLoading(false);
-        }
-      }
-    }
-
-    load();
-
-    return () => {
-      ignore = true;
-    };
-  }, [queryString]);
-
-  if (loading) return <p className="text-muted">loading...</p>;
-  if (error) return <p className="text-danger-fg">Error: {error}</p>;
-  if (!data) return <p>No data was received</p>;
-  if (data.total === 0) {
+  if (!isPlaceholderData && data.total === 0) {
     return hasActiveFilters(query) ? (
       <div>
         <p>No products match these filters.</p>
@@ -85,7 +60,7 @@ export default function ProductList() {
   }
 
   return (
-    <div>
+    <div className={isPlaceholderData ? "opacity-60" : ""}>
       {data.items.length === 0 ? (
         <div>
           {page >= data.pages ? (
