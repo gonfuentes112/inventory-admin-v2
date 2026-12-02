@@ -11,3 +11,23 @@ export async function apiFetch(
   }
   return res;
 }
+
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number) {
+    super(`HTTP ${status}`);
+    this.status = status;
+  }
+}
+
+export async function fetchJson<T>(url: string): Promise<T> {
+  const res = await apiFetch(url);
+
+  if (!res.ok) {
+    throw new ApiError(res.status);
+  }
+
+  return res.json();
+}
