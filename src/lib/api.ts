@@ -4,12 +4,22 @@ export async function apiFetch(
 ): Promise<Response> {
   const res = await fetch(input, init);
   if (res.status === 401) {
-    // Full reload on purpose: apiFetch is not a component (no useRouter), and
-    // a hard navigation discards all in-memory state from the expired session.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.assign("/login?expired=1");
+    await endSession();
   }
   return res;
+}
+
+async function endSession(): Promise<void> {
+  try {
+    await fetch("/api/logout", { method: "POST" });
+  } catch {
+    // Server unreachable: still go to the login page.
+  }
+
+  // Full reload on purpose: apiFetch is not a component (no useRouter), and
+  // a hard navigation discards all in-memory state from the expired session.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.assign("/login?expired=1");
 }
 
 export class ApiError extends Error {
