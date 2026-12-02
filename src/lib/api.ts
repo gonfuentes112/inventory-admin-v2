@@ -12,7 +12,6 @@ export async function apiFetch(
   return res;
 }
 
-
 export class ApiError extends Error {
   status: number;
 
